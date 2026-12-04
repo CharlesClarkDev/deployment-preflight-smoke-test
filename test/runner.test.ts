@@ -103,3 +103,143 @@ test('classifies request timeouts and malformed JSON responses', async () => {
     await service.close();
   }
 });
+
+test('rejects oversized inspected responses without disclosing response contents', async () => {
+  const marker = 'OVERSIZED_FIXTURE_BODY_MARKER';
+  const payload = Buffer.from(marker.repeat(3000));
+  const service = await fixture((_req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(payload);
+  });
+  try {
+    const config = loadConfig(
+      `name: Local\nrequiredEnv: []\nchecks:\n  - name: Large payload\n    kind: endpoint\n    url: ${service.url}/large\n    expectedStatus: [200]\n    timeoutMs: 1000\n    retries: 3\n    backoffMs: 1\n    json: { path: ok, equals: true }\n`
+    );
+    const report = await runChecks(config);
+    const serialized = JSON.stringify(report);
+    assert.equal(report.checks[0]?.failureClass, 'response_format');
+    assert.equal(report.checks[0]?.attempts, 1);
+    assert.match(report.checks[0]?.message ?? '', /64 KiB/);
+    assert.doesNotMatch(serialized, /OVERSIZED_FIXTURE_BODY_MARKER/);
+  } finally {
+    await service.close();
+  }
+});
+
+test('classifies header mismatches without retrying or disclosing either value', async () => {
+  let requests = 0;
+  const actualValue = 'fixture-header-actual-value';
+  const expectedValue = 'fixture-header-expected-value';
+  const service = await fixture((_req, res) => {
+    requests += 1;
+    res.writeHead(200, { 'x-release-label': actualValue });
+    res.end('fixture response');
+  });
+  try {
+    const config = loadConfig(
+      `name: Local\nrequiredEnv: []\nchecks:\n  - name: Release label\n    kind: endpoint\n    url: ${service.url}/version\n    expectedStatus: [200]\n    timeoutMs: 500\n    retries: 4\n    backoffMs: 1\n    headers: [{ name: x-release-label, equals: ${expectedValue} }]\n`
+    );
+    const report = await runChecks(config);
+    const serialized = JSON.stringify(report);
+    assert.equal(report.checks[0]?.failureClass, 'assertion');
+    assert.equal(report.checks[0]?.attempts, 1);
+    assert.equal(requests, 1);
+    assert.doesNotMatch(serialized, /fixture-header-actual-value|fixture-header-expected-value/);
+    assert.doesNotMatch(serialized, /fixture response/);
+  } finally {
+    await service.close();
+  }
+});
+
+test('retries unexpected statuses through the configured limit and reports exact attempts', async () => {
+  let requests = 0;
+  const service = await fixture((_req, res) => {
+    requests += 1;
+    res.writeHead(503, { 'content-type': 'text/plain' });
+    res.end('fixture status response');
+  });
+  try {
+    const config = loadConfig(
+      `name: Local\nrequiredEnv: []\nchecks:\n  - name: Readiness\n    kind: readiness\n    url: ${service.url}/ready\n    expectedStatus: [200]\n    timeoutMs: 500\n    retries: 2\n    backoffMs: 0\n`
+    );
+    const report = await runChecks(config);
+    assert.equal(report.checks[0]?.failureClass, 'http_status');
+    assert.equal(report.checks[0]?.attempts, 3);
+    assert.equal(requests, 3);
+    assert.doesNotMatch(JSON.stringify(report), /fixture status response/);
+  } finally {
+    await service.close();
+  }
+});
+
+test('supports nested JSON paths and safely reports a missing field', async () => {
+  const privateMarker = 'fixture-json-response-marker';
+  const service = await fixture((_req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ data: { status: 'ready' }, note: privateMarker }));
+  });
+  try {
+    const config = loadConfig(
+      `name: Local\nrequiredEnv: []\nchecks:\n  - name: Nested field\n    kind: health\n    url: ${service.url}/nested?key=fixture-query-value\n    expectedStatus: [200]\n    timeoutMs: 500\n    retries: 0\n    backoffMs: 0\n    json: { path: data.status, equals: ready }\n  - name: Missing field\n    kind: endpoint\n    url: ${service.url}/missing\n    expectedStatus: [200]\n    timeoutMs: 500\n    retries: 0\n    backoffMs: 0\n    json: { path: data.absent, equals: fixture-expected-value }\n`
+    );
+    const report = await runChecks(config);
+    const serialized = JSON.stringify(report);
+    assert.deepEqual(
+      report.checks.map((check) => check.status),
+      ['passed', 'failed']
+    );
+    assert.equal(report.checks[1]?.failureClass, 'assertion');
+    assert.match(report.checks[0]?.url ?? '', /\[REDACTED\]/);
+    assert.doesNotMatch(
+      serialized,
+      /fixture-query-value|fixture-json-response-marker|fixture-expected-value/
+    );
+  } finally {
+    await service.close();
+  }
+});
+
+test('aggregates every check in input order and keeps report values redacted', async () => {
+  const calls = new Map<string, number>();
+  const service = await fixture((req, res) => {
+    const path = req.url?.split('?')[0] ?? '/unknown';
+    calls.set(path, (calls.get(path) ?? 0) + 1);
+    if (path === '/unavailable') {
+      res.writeHead(503);
+      res.end('fixture-downstream-response-marker');
+      return;
+    }
+    if (path === '/contract') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"state":"degraded","note":"fixture-private-response-marker"}');
+      return;
+    }
+    res.writeHead(200);
+    res.end('fixture healthy response');
+  });
+  try {
+    const config = loadConfig(
+      `name: Local\nrequiredEnv: []\nchecks:\n  - name: First unavailable\n    kind: readiness\n    url: ${service.url}/unavailable?access_token=fixture-query-secret\n    expectedStatus: [200]\n    timeoutMs: 500\n    retries: 0\n    backoffMs: 0\n  - name: Second healthy\n    kind: health\n    url: ${service.url}/healthy\n    expectedStatus: [200]\n    timeoutMs: 500\n    retries: 0\n    backoffMs: 0\n  - name: Third contract\n    kind: endpoint\n    url: ${service.url}/contract\n    expectedStatus: [200]\n    timeoutMs: 500\n    retries: 0\n    backoffMs: 0\n    json: { path: state, equals: available }\n`
+    );
+    const report = await runChecks(config);
+    const serialized = JSON.stringify(report);
+    assert.equal(report.status, 'failed');
+    assert.deepEqual(
+      report.checks.map((check) => check.name),
+      ['First unavailable', 'Second healthy', 'Third contract']
+    );
+    assert.deepEqual(
+      report.checks.map((check) => check.status),
+      ['failed', 'passed', 'failed']
+    );
+    assert.equal(calls.get('/unavailable'), 1);
+    assert.equal(calls.get('/healthy'), 1);
+    assert.equal(calls.get('/contract'), 1);
+    assert.doesNotMatch(
+      serialized,
+      /fixture-query-secret|fixture-downstream-response-marker|fixture-private-response-marker|fixture healthy response/
+    );
+  } finally {
+    await service.close();
+  }
+});

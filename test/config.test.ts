@@ -47,3 +47,14 @@ test('rejects YAML duplicate keys and unbounded settings', () => {
   );
   assert.throws(() => loadConfig(valid.replace('timeoutMs: 500', 'timeoutMs: 50000')), /schema/);
 });
+
+test('rejects case-insensitive duplicate header assertions and invalid environment names', () => {
+  const duplicateHeaders = valid.replace(
+    'backoffMs: 10',
+    'backoffMs: 10\n    headers: [{ name: Content-Type, equals: application/json }, { name: content-type, equals: text/plain }]'
+  );
+  assert.throws(() => loadConfig(duplicateHeaders), /duplicate header assertions/i);
+
+  const invalidEnvironmentName = valid.replace('API_TOKEN', 'api_token');
+  assert.throws(() => loadConfig(invalidEnvironmentName), /schema/);
+});

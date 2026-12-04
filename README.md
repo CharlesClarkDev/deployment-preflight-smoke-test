@@ -2,7 +2,7 @@
 
 Deployments can appear successful while the application is unusable: required configuration may be missing, readiness may still be failing, a dependency may be unavailable, or a critical route may return the wrong response. This small CLI checks those conditions before or after a deployment and gives a concise diagnosis suitable for a developer or CI job.
 
-**This is an original demonstration project.** Its sample configuration, fixture service, and test data are local examples. It does not represent paid client work or a real production deployment.
+**This is an original demonstration project.** Its illustrative configuration, local demo fixture service, and test data are examples. It does not represent paid client work or a real production deployment.
 
 ## What it does
 
@@ -59,17 +59,22 @@ checks:
       - { name: content-type, equals: application/json }
 ```
 
-Allowed check kinds are `health`, `readiness`, and `endpoint`; each is an HTTP GET, and the kind is descriptive. URLs must be HTTP or HTTPS and cannot embed credentials. Timeouts are 100–10,000 ms, retries 0–5, backoff 0–2,000 ms (linear: after failure _n_, wait `backoffMs × n*), checks are limited to 30, and JSON response inspection is capped at 64 KiB. JSON paths are dot-separated object keys containing letters, numbers, underscores, or hyphens; arrays, indexes, wildcards, and expressions are deliberately unsupported. Assertions compare primitive values exactly.
+Allowed check kinds are `health`, `readiness`, and `endpoint`; each is an HTTP GET, and the kind is descriptive. URLs must be HTTP or HTTPS and cannot embed credentials. Timeouts are 100–10,000 ms, retries 0–5, and backoff 0–2,000 ms. Linear backoff waits `backoffMs × n` after failed attempt _n_. Checks are limited to 30, and JSON response inspection is capped at 64 KiB. JSON paths are dot-separated object keys containing letters, numbers, underscores, or hyphens; arrays, indexes, wildcards, and expressions are deliberately unsupported. JSON assertions compare primitive values, while response-header assertions compare the complete returned value as an exact string.
 
 ## Use
 
 ```sh
-node --import tsx src/cli.ts fixtures/demo.yaml
-node --import tsx src/cli.ts fixtures/demo.yaml --json
 node --import tsx src/cli.ts --help
 ```
 
-The fixture file targets `127.0.0.1:8787`; start the bundled deterministic fixture with `npm run demo` for the fully automated example. For a real configured target, use the same CLI form with your own reviewed YAML file and set the listed environment names in the invoking shell.
+The checked-in `fixtures/example.yaml` is an illustrative template rather than a runnable configuration: its hosts use the reserved `.invalid` domain and are not expected to resolve or pass. Replace them with reviewed targets, adjust the synthetic check names and expectations, and set the listed environment variables before running the customized file:
+
+```sh
+node --import tsx src/cli.ts fixtures/example.yaml
+node --import tsx src/cli.ts fixtures/example.yaml --json
+```
+
+The automated demonstration is `npm run demo`; it creates temporary configuration for its own local fixture service on an ephemeral loopback port.
 
 The human report shows check name, kind, status, attempts, duration, and a redacted target URL. JSON output contains `project`, `status`, `startedAt`, `durationMs`, `checks`, and `failures`; each check has a stable classification when it fails. Failure reports contain no response body and do not echo configured expected values. The JSON `startedAt` is a timestamp, while all demo outcomes and exit codes are deterministic.
 
@@ -117,8 +122,8 @@ A real deployment needs provider-specific health expectations, authentication ha
 
 ```text
 src/                  CLI, strict configuration loader, HTTP runner, local demo
-fixtures/             Safe example YAML for the loopback fixture
+fixtures/             Illustrative YAML template using reserved .invalid targets
 test/                 Unit and integration tests
- docs/                 Case study, architecture, and security notes
+docs/                 Case study, architecture, and security notes
 .github/workflows/    CI on Node.js 22
 ```

@@ -1,0 +1,30 @@
+# Illustrative template only. The reserved .invalid targets do not resolve.
+# Replace targets, names, environment variables, and expectations for your service.
+name: Atlas Inventory API
+requiredEnv:
+  - INVENTORY_API_TOKEN
+checks:
+  - name: Inventory health
+    kind: health
+    url: https://inventory.example.invalid/health
+    expectedStatus: [200]
+    timeoutMs: 1500
+    retries: 0
+    backoffMs: 100
+    json: { path: status, equals: ok }
+  - name: Inventory readiness
+    kind: readiness
+    url: https://inventory.example.invalid/ready
+    expectedStatus: [200]
+    timeoutMs: 2000
+    retries: 3
+    backoffMs: 250
+  - name: Read a product
+    kind: endpoint
+    url: https://inventory.example.invalid/api/v1/products/sku-1042
+    expectedStatus: [200]
+    timeoutMs: 2000
+    retries: 1
+    backoffMs: 200
+    headers:
+      - { name: content-type, equals: application/json }
