@@ -107,7 +107,7 @@ npm run typecheck
 npm test
 npm run build
 npm run demo
-npm audit --omit=dev
+npm audit
 ```
 
 Tests use Node's test runner and ephemeral loopback fixtures. No external service is contacted.
